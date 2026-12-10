@@ -23,6 +23,7 @@ import numpy as np
 
 import normalise
 from llm import load_config
+from splitter import split
 
 from mlx_audio.audio_io import read as audio_read
 from mlx_audio.audio_io import write as audio_write
@@ -30,7 +31,6 @@ from mlx_audio.audio_io import write as audio_write
 log = logging.getLogger("render")
 
 HIGGS_MODEL = "bosonai/higgs-tts-3-4b"
-MAX_CHARS = 400          # longer segments are split at sentence ends
 PAUSE_SAME_PARA = 0.25   # seconds between segments in one paragraph
 PAUSE_SPEAKER = 0.4      # extra breathing room when the voice changes
 PAUSE_NEW_PARA = 0.7
@@ -161,19 +161,6 @@ class TTS:
                 ref = long_enough(ref, self.refdir.parent / "refs-looped")
             self._refs[vid] = str(ref)
         return collect(self.model.generate(text=text, ref_audio=self._refs[vid]))
-
-
-def split(text):
-    if len(text) <= MAX_CHARS:
-        return [text]
-    parts, cur = [], ""
-    for s in re.split(r"(?<=[.!?;])\s+", text):
-        if cur and len(cur) + len(s) > MAX_CHARS:
-            parts.append(cur)
-            cur = s
-        else:
-            cur = f"{cur} {s}".strip()
-    return parts + [cur] if cur else parts
 
 
 def load_lexicon(path=Path("pronunciations.json")):
