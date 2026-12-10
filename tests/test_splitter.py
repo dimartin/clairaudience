@@ -1,4 +1,4 @@
-from splitter import MAX_CHARS, MERGE_SLACK, MIN_CHARS, split
+from splitter import MAX_CHARS, MERGE_SLACK, MIN_CHARS, _close, _merge_short, split
 
 
 def words(n, word="word"):
@@ -38,8 +38,27 @@ def test_short_tail_is_merged_into_its_neighbour():
 
 
 def test_short_piece_merges_into_the_smaller_neighbour():
-    big, small, mid = sentence(395), sentence(60), sentence(300)
-    assert split(f"{big} {small} {mid}") == [big, f"{small} {mid}"]
+    # Driven on _merge_short directly: through split(), plain packing absorbs most short pieces
+    # before the merge runs.
+    short = ("s" * 60, False)
+    big, small = ("b" * 390, False), ("m" * 300, False)
+    assert _merge_short([big, short, small], 400, MIN_CHARS) == [big, ("s" * 60 + " " + "m" * 300, False)]
+    assert _merge_short([small, short, big], 400, MIN_CHARS) == [("m" * 300 + " " + "s" * 60, False), big]
+
+
+def test_merged_piece_keeps_the_end_flag_of_the_text_it_ends_with():
+    head, tail = ("h" * 300, True), ("t" * 50, False)
+    assert _merge_short([head, tail], 400, MIN_CHARS) == [("h" * 300 + " " + "t" * 50, False)]
+    assert _merge_short([tail, head], 400, MIN_CHARS) == [("t" * 50 + " " + "h" * 300, True)]
+
+
+def test_merge_stops_short_of_the_cap_so_the_comma_still_fits():
+    cap = int(400 * MERGE_SLACK)
+    exact = [("a" * (cap - 51), True), ("b" * 50, True)]          # joined: exactly cap chars
+    assert _merge_short(exact, 400, MIN_CHARS) == exact             # one too many with a comma
+    fits = [("a" * (cap - 52), True), ("b" * 50, True)]
+    merged = _merge_short(fits, 400, MIN_CHARS)
+    assert len(merged) == 1 and len(_close(merged[0][0])) == cap
 
 
 def test_long_sentence_is_cut_at_a_clause_break_and_marked():
@@ -68,15 +87,21 @@ def test_long_sentence_without_breaks_is_cut_between_words_and_gets_a_comma():
     assert len(pieces) > 1
     assert all(len(p) <= MAX_CHARS * MERGE_SLACK for p in pieces)
     for p in pieces[:-1]:
-        assert p.endswith("word,")                          # never mid-word
+        assert p.endswith("word,")                          # cut between words
     assert pieces[-1].endswith("word.")
 
 
-def test_cut_with_no_spaces_falls_back_to_a_hard_cut_and_terminates():
+def test_an_early_space_is_still_a_word_boundary():
+    text = "Ah " + words(120, "longer") + "."                    # one sentence, first space at 2
+    for p in split(text):
+        assert all(w in ("Ah", "longer", "longer.", "longer,") for w in p.split())
+
+
+def test_only_a_run_with_no_space_is_cut_mid_word():
     text = "x" * 1000
     pieces = split(text)
     assert "".join(p.rstrip(",") for p in pieces) == text
-    assert all(len(p) <= MAX_CHARS * MERGE_SLACK + 1 for p in pieces)
+    assert all(len(p) <= MAX_CHARS * MERGE_SLACK for p in pieces)
 
 
 def test_sentence_end_pieces_are_not_given_an_extra_comma():
@@ -84,8 +109,15 @@ def test_sentence_end_pieces_are_not_given_an_extra_comma():
     assert all(p.endswith(".") for p in split(text))
 
 
-def test_quote_closers_count_as_ending_marks():
-    clause = words(50)
-    text = f"“{clause}!” {clause}, {clause}, {clause}."
-    for p in split(text):
-        assert not p.endswith("”,")
+def test_close_treats_a_mark_inside_a_closing_quote_as_an_ending():
+    assert _close("he said “stop!”") == "he said “stop!”"
+    assert _close("(as he did.)") == "(as he did.)"
+    assert _close("the end of a clause”") == "the end of a clause”,"
+    assert _close("plain words") == "plain words,"
+
+
+def test_en_dash_is_a_clause_break_too():
+    clause = words(55)
+    first, *rest = split(f"{clause} – {clause}.")
+    assert first.endswith("–")
+    assert rest

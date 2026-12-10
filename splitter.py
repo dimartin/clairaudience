@@ -2,13 +2,14 @@
 
 Two limits, both about how the speech models fail rather than about a length cap:
 
-- MAX_CHARS: long inputs drift and rush. A sentence longer than this is cut at its last
-  clause break (", ", "; ", ": ", " — ") before the limit, else at the last space, so a
-  single long sentence never reaches the model whole.
+- MAX_CHARS: long inputs drift and rush. A sentence longer than this is cut after its last
+  clause break (", ", "; ", ": ", " — " or " – ") in the back two-thirds of the limit, else
+  at the last space before the limit, so a single long sentence never reaches the model
+  whole. Only a run of more than MAX_CHARS characters with no space at all is cut mid-word.
 - MIN_CHARS: short inputs are the unstable ones for autoregressive TTS. The model runs on
   or holds a final token instead of stopping. A piece shorter than this is folded into a
-  neighbour, letting the merged piece run to MERGE_SLACK x MAX_CHARS, because a slightly
-  long piece is safer than a very short one. This only applies to pieces this module cut:
+  neighbour, letting the merged piece run to MERGE_SLACK x MAX_CHARS (its closing comma
+  included), because a slightly long piece is safer than a very short one. This only applies to pieces this module cut:
   a segment that is short to begin with (a one-word reply) stays as it is.
 
 A cut made mid-sentence gets a comma, so the model hears a continuation rather than an
@@ -22,7 +23,7 @@ import re
 
 MAX_CHARS = 400      # longer pieces are cut
 MIN_CHARS = 130      # shorter cut pieces are merged into a neighbour
-MERGE_SLACK = 1.4    # how far past MAX_CHARS a merge may go
+MERGE_SLACK = 1.4    # a merged piece is at most MERGE_SLACK x MAX_CHARS, comma included
 
 _SENTENCE_END = re.compile(r"(?<=[.!?;])\s+")
 _CLAUSE_BREAKS = (", ", "; ", ": ", " — ", " – ")
@@ -60,7 +61,8 @@ def split(text, max_chars=MAX_CHARS, min_chars=MIN_CHARS):
 
 def _cut_point(sentence, max_chars):
     """Where to cut an over-long sentence: just after the last clause break in the back
-    two-thirds of the budget, else at the last space, else hard at the limit."""
+    two-thirds of the budget, else at the last space before the limit, else (no space at
+    all) hard at the limit. A short head left by an early space is merged later."""
     # Cut after the mark, so the comma or dash stays with the words before it.
     best = -1
     for brk in _CLAUSE_BREAKS:
@@ -70,7 +72,7 @@ def _cut_point(sentence, max_chars):
     if best > max_chars // 3:
         return best
     space = sentence.rfind(" ", 0, max_chars)
-    return space if space > max_chars // 3 else max_chars
+    return space if space > 0 else max_chars
 
 
 def _merge_short(pieces, max_chars, min_chars):
@@ -79,7 +81,7 @@ def _merge_short(pieces, max_chars, min_chars):
     Merging only removes a cut, never adds one. A piece with no neighbour that fits stays.
     """
     out = list(pieces)
-    limit = int(max_chars * MERGE_SLACK)
+    limit = int(max_chars * MERGE_SLACK) - 1      # room for the comma _close may add
     changed = True
     while changed and len(out) > 1:
         changed = False
